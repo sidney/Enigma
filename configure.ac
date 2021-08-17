@@ -455,6 +455,7 @@ AC_CONFIG_FILES([Makefile m4/Makefile  intl/Makefile
 	   doc/reference/images/Makefile
 	   etc/Makefile
            lib-src/Makefile
+	   lib-src/enet/Makefile
 	   lib-src/oxydlib/Makefile
 	   lib-src/tinygettext/Makefile
 	   lib-src/lua/Makefile
