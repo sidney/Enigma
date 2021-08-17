@@ -369,10 +369,9 @@ AC_ARG_WITH(system-enet,
 )
 AM_CONDITIONAL([SYSTEM_ENET], [test "x$system_enet" = xyes])
 AM_COND_IF([SYSTEM_ENET],
-		   PKG_CHECK_MODULES(LIBENET, [libenet], ,AC_MSG_ERROR([libenet not found!])),
-		   AC_CONFIG_SUBDIRS([lib-src/enet]))
-
-
+		   PKG_CHECK_MODULES(LIBENET, [libenet], ,AC_MSG_ERROR([libenet not found!])))
+dnl Even if using system enet, still need to config the local version for running make dist
+AC_CONFIG_SUBDIRS([lib-src/enet])
 
 dnl ----------------------------------------------------------
 dnl Configure libraries
@@ -454,8 +453,7 @@ AC_CONFIG_FILES([Makefile m4/Makefile  intl/Makefile
 	   doc/reference/Makefile
 	   doc/reference/images/Makefile
 	   etc/Makefile
-           lib-src/Makefile
-	   lib-src/enet/Makefile
+	   lib-src/Makefile
 	   lib-src/oxydlib/Makefile
 	   lib-src/tinygettext/Makefile
 	   lib-src/lua/Makefile
