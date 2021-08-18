@@ -36,19 +36,13 @@ esac
 
 AM_CONDITIONAL(MINGW32, test x$MINGW32 = xyes)
 AM_CONDITIONAL(LINUX, test x$LINUX = xyes)
+AM_CONDITIONAL(MACOSX, test x$MACOSX = xyes)
 
 dnl ======================================================================
 dnl Check for programs
 dnl ======================================================================
 
-dnl Require C++14 support
-dnl Workaround for some platforms not installing the C14 macro
-m4_ifdef([AX_CXX_COMPILE_STDCXX_14], [
-    AX_CXX_COMPILE_STDCXX_14(noext, mandatory)
-], [
-    CXXFLAGS="$CXXFLAGS -std=c++14"
-    AX_CXX_COMPILE_STDCXX_11(noext, mandatory)
-])
+AX_CXX_COMPILE_STDCXX_14(noext, mandatory)
 
 CXXTMPFLAGS="$CXXFLAGS"
 AC_PROG_CC
@@ -113,11 +107,6 @@ dnl This is to check for winmm which must be included to satisfy enet
 dnl when compiling under mingw32
 if test "$MINGW32" = yes; then
    AC_CHECK_LIB(winmm,main)
-fi
-
-dnl macOS does something strange with libiconv, needs this flag be explicit
-if test "x$MACOSX" = xyes; then
- LIBS="$LIBS -liconv"
 fi
 
 dnl Save a _NOSDL state set of flags for compilation of tools
