@@ -127,6 +127,8 @@ Use the oldest version of macOS for which Homebrew still has all of the bottles.
 If it is not in Homebrew core, for example if an alpha or beta release, build it from our
 enigma-game/enigma/enigma testing tap as shown above, on a Mac running the oldest version
 of macOS that you want to support, and run the script without the --bottles option.
+Alternatively, build it from the source tree and use the --prefix option, as described in
+README.macosx. That way does not need a Mac with an old version of macOS.
 
 This will create the file Enigma.dmg which can be uploaded for distribution, containing a portable
 version of Enigma.app that does not require the Homebrew environment to run.

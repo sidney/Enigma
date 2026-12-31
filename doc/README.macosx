@@ -89,7 +89,7 @@ Install the tools that it uses with the command
   brew install create-dmg fileicon imagemagick osxutils
 
 Then cd to the directory where you want to create the DMG, and run the script in
-one of these two ways. An existing Enigma.dmg in that directory is replaced.
+one of these ways. An existing Enigma.dmg in that directory is replaced.
 
 1. For a release that is in Homebrew, use
 
@@ -108,6 +108,23 @@ script stops with a message if a bottle is missing.
 
 The app will then only run on the version of macOS that you built it on, or later.
 
+3. To choose the commit or the patches yourself, build enigma from source as described
+in "Building on macOS using command line tools" below, but for the version of macOS that
+the bottles are for, and install it into a temporary directory:
+
+  export MACOSX_DEPLOYMENT_TARGET=15.0
+  ./configure --with-system-enet --disable-dependency-tracking --prefix=/opt/enigma
+  make
+  make install-strip DESTDIR=/tmp/enigma-build
+
+Then run
+
+  path/to/Enigma/etc/enigmabuilddmg --bottles arm64_sequoia --prefix /tmp/enigma-build/opt/enigma
+
+This takes enigma from that directory and only the libraries from the bottles. First run
+brew update and brew upgrade, so that enigma is built with the same versions of the
+libraries. The app does not use the directory /opt/enigma, and it does not have to exist.
+
 Finder shows the opened dmg for a while when the script is almost done. Do not do
 anything else on your Mac until it is finished, as it may confuse the ongoing
 operations in Finder. macOS may ask for permission to control Finder the first time.
@@ -117,7 +134,7 @@ When it is done, the script shows which processor and version of macOS the app i
 for.
 
 With the second way, if you have run enigma with the makepreview option before, the app
-will contain all the pre-made preview image files. With the first way it will not, and
+will contain all the pre-made preview image files. With the other ways it will not, and
 Enigma makes the preview images when they are needed.
 
 NOTE: This process only creates single architecture binaries. Homebrew no longer
@@ -165,10 +182,19 @@ To build enigma into, for example /usr/local, from the git repo
 
   git clone https://github.com/Enigma-Game/Enigma.git
   cd Enigma
+  export ACLOCAL_PATH="$(brew --prefix)/share/gettext/m4"
+  export CPPFLAGS="-I$(brew --prefix)/include"
+  export LDFLAGS="-L$(brew --prefix)/lib"
+  export ac_cv_prog_cc_c23=no
   ./autogen.sh
-  PKG_CONFIG_PATH="/usr/local/opt/enet/lib/pkgconfig:$PKG_CONFIG_PATH" ./configure --disable-dependency-tracking --with-system-enet --prefix=/usr/local
+  ./configure --disable-dependency-tracking --with-system-enet --prefix=/usr/local
   make
   make install
+
+ACLOCAL_PATH is where Homebrew keeps the gettext macros that autogen.sh needs. CPPFLAGS and
+LDFLAGS are needed on Apple Silicon, where the compiler does not search Homebrew's
+directories by default. The last setting is for autoconf 2.73 or later, which otherwise adds
+the option -std=gnu23. The Lua files are compiled as C++, and clang does not accept it there.
 
 Notes:
 

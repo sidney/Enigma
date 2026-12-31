@@ -16,13 +16,15 @@ set -euo pipefail
 
 usage() {
     cat <<USAGE
-Usage: enigmabuilddmg [--bottles TAG] [--plain]
+Usage: enigmabuilddmg [--bottles TAG] [--prefix DIR] [--plain]
 
 Creates Enigma.dmg in the current directory.
 
   --bottles TAG  Build from the binaries that Homebrew publishes for another version of
                  macOS, for example arm64_sequoia, instead of from the enigma that is
                  installed on this Mac. The dmg will then run on that version or later.
+  --prefix DIR   Use the enigma that "make install" put in DIR, instead of one from
+                 Homebrew. With --bottles, only the libraries come from the bottles.
   --plain        Do not use Finder to arrange the icons in the dmg window. Use this where
                  Finder cannot be controlled, such as in a remote login.
   --help         Show this help.
@@ -38,11 +40,15 @@ quietly() {
 }
 
 BOTTLE_TAG=""
+OWN_ENIGMA=""
 PLAIN=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --bottles) [ $# -ge 2 ] || die "--bottles needs a tag, for example arm64_sequoia"
                    BOTTLE_TAG="$2"; shift ;;
+        --prefix)  [ $# -ge 2 ] || die "--prefix needs the directory that enigma was installed in"
+                   [ -x "$2/bin/enigma" ] || die "there is no bin/enigma in '$2'"
+                   OWN_ENIGMA="$(realpath "$2")"; shift ;;
         --plain)   PLAIN=yes ;;
         --help|-h) usage; exit 0 ;;
         *)         usage >&2; die "unknown option '$1'" ;;
@@ -83,10 +89,18 @@ echo "Working in $WORK"
 
 # Download the bottle of a formula, and those of everything it depends on, into $KEGS
 fetch_bottles() {
-    local name="$1" json="$WORK/$1.json" archive="$WORK/$1.tar.gz" url sha dep
+    local name="$1" json="$WORK/$1.json" dep
     [ ! -e "$json" ] || return 0
     curl -fsSL -o "$json" "https://formulae.brew.sh/api/formula/$name.json" ||
         die "cannot get information about $name from Homebrew"
+    [ "$name" = enigma ] && [ -n "$OWN_ENIGMA" ] || fetch_bottle "$name" "$json"
+    for dep in $(jq -r '.dependencies[]' "$json"); do
+        fetch_bottles "$dep"
+    done
+}
+
+fetch_bottle() {
+    local name="$1" json="$2" archive="$WORK/$1.tar.gz" url sha
     url=$(jq -r --arg tag "$BOTTLE_TAG" '.bottle.stable.files | (.[$tag] // .all).url // empty' "$json")
     sha=$(jq -r --arg tag "$BOTTLE_TAG" '.bottle.stable.files | (.[$tag] // .all).sha256 // empty' "$json")
     [ -n "$url" ] || die "Homebrew has no $BOTTLE_TAG bottle of $name, only: $(
@@ -96,9 +110,6 @@ fetch_bottles() {
     curl -fsSL -H "Authorization: Bearer QQ==" -o "$archive" "$url" || die "cannot download $url"
     echo "$sha  $archive" | shasum -a 256 -c - >/dev/null || die "wrong checksum for $name"
     tar xzf "$archive" -C "$KEGS"
-    for dep in $(jq -r '.dependencies[]' "$json"); do
-        fetch_bottles "$dep"
-    done
 }
 
 if [ -n "$BOTTLE_TAG" ]; then
@@ -106,6 +117,10 @@ if [ -n "$BOTTLE_TAG" ]; then
     mkdir "$KEGS"
     echo "Downloading $BOTTLE_TAG bottles"
     fetch_bottles enigma
+fi
+if [ -n "$OWN_ENIGMA" ]; then
+    ENIGMA_DIR="$OWN_ENIGMA"
+elif [ -n "$BOTTLE_TAG" ]; then
     ENIGMA_DIR=$(echo "$KEGS"/enigma/*)
 else
     ENIGMA_DIR="$(brew --prefix enigma)"
@@ -132,13 +147,14 @@ find_library() {
     dir="$(dirname "$(realpath "$2")")"
     # Unpacked bottles contain placeholders for the places where Homebrew would install them.
     # The search by name is for @rpath, and for formulae that are referred to by an alias,
-    # such as opt/sdl2 for sdl2-compat.
+    # such as opt/sdl2 for sdl2-compat. It comes first so that the libraries are taken from
+    # the bottles even if an enigma that was built on this Mac refers to those installed here.
     for candidate in \
+        "$KEGS"/*/*/lib/"$base" \
         "$ref" \
         "$dir/${ref#@loader_path/}" \
         "$dir/$base" \
         "${ref/#@@HOMEBREW_CELLAR@@/$KEGS}" \
-        "$KEGS"/*/*/lib/"$base" \
         "${BOTTLE_TAG:-$(brew --prefix)/lib/$base}"
     do
         if [ -f "$candidate" ]; then
