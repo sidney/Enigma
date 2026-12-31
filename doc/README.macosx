@@ -1,8 +1,10 @@
 Building Enigma under macOS X
 =============================
 
-If you only want to run Enigma, you can download a DMG file from the Enigma
-web site and install the Enigma app in your Applications directory.
+If you only want to run Enigma, the easiest way is to install it with Homebrew,
+as described below. If you do not use Homebrew, you can download a DMG file from
+the Enigma web site and install the Enigma app in your Applications directory.
+See "Opening the downloaded app for the first time" below.
 
 This README documents the process of building Enigma on macOS from source
 and creating the app and dmg.
@@ -51,33 +53,81 @@ space to save a little time later.
 
   enigma --makepreview
 
+Opening the downloaded app for the first time
+=============================================
+
+The Enigma app is not notarized by Apple, because that requires a paid Apple
+developer membership. macOS therefore refuses to open a downloaded copy until
+you approve it. You only have to do this once for each version you install:
+
+1. Open the DMG file and drag the Enigma folder to Applications.
+2. Open Enigma. macOS says that it cannot check the app. Close the message
+   without moving the app to the Trash.
+3. Open System Settings, select Privacy & Security, and scroll down to the
+   message about Enigma. Click Open Anyway, and confirm.
+
+Alternatively, run this command in Terminal after step 1:
+
+  xattr -dr com.apple.quarantine /Applications/Enigma
+
+Only do this with a copy that you downloaded from the official Enigma release
+page. Enigma installed with Homebrew using "brew install enigma" does not need
+any of this.
+
+The DMG file of Enigma 1.30 is for Macs with an Intel processor.
+
 Building an application bundle and dmg for distribution
 =======================================================
 
-To build Enigma.app and Enigma.dmg, install the Enigma developer tools package
-using the command
+The script etc/enigmabuilddmg in the source tree creates Enigma.dmg, containing
+an app bundle that is self contained, so it runs on systems that do not have
+Homebrew installed. It packages an enigma that was built by Homebrew. It does not
+compile the source tree that it is in.
 
-  brew install -v enigma-game/enigma/enigma-dev-tools
+Install the tools that it uses with the command
 
-This will install a command "enigmabuilddmg" which can be used to
-create the DMG file containing the app bundle. Unlike the command line enigma
-binary, this app bundle is self contained to be able to be run on systems that
-have Homebrew installed. If you have run the makepreview option before, the app
-bundle will contain all the pre-made preview image files.
+  brew install create-dmg fileicon imagemagick osxutils
 
-To run enigmabuilddmg, in the command line cd to the directory where you want
-to create the DMG and run the command
+Then cd to the directory where you want to create the DMG, and run the script in
+one of these two ways. An existing Enigma.dmg in that directory is replaced.
 
-  enigmabuilddmg
+1. For a release that is in Homebrew, use
 
-This will run for a few minutes and will display an image of the opened dmg
-while it is running. Do not do anything else on your Mac until it is done, as
-it may confuse the ongoing operations in Finder.
+  path/to/Enigma/etc/enigmabuilddmg --bottles arm64_sequoia
 
-When it is done, there will be an Enigma.dmg file in the current directory.
+This downloads the binaries ("bottles") that Homebrew built for that version of
+macOS, and does not need enigma to be installed. The app will run on that version
+of macOS or later, whichever version you have on your own Mac. Use the oldest
+version for which Homebrew has bottles of enigma and all of the libraries it needs.
+At the end of 2026 that was arm64_sequoia, which is macOS 15 on Apple Silicon. The
+script stops with a message if a bottle is missing.
 
-NOTE: This build process will only create single architecture binaries, i.e,
-either Intel x86-64 or Arm64, whichever is native to the Mac you build on.
+2. For anything else, such as a beta version, install enigma with Homebrew and use
+
+  path/to/Enigma/etc/enigmabuilddmg
+
+The app will then only run on the version of macOS that you built it on, or later.
+
+Finder shows the opened dmg for a while when the script is almost done. Do not do
+anything else on your Mac until it is finished, as it may confuse the ongoing
+operations in Finder. macOS may ask for permission to control Finder the first time.
+Use the option --plain if Finder is not available.
+
+When it is done, the script shows which processor and version of macOS the app is
+for.
+
+With the second way, if you have run enigma with the makepreview option before, the app
+will contain all the pre-made preview image files. With the first way it will not, and
+Enigma makes the preview images when they are needed.
+
+NOTE: This process only creates single architecture binaries. Homebrew no longer
+has bottles for Intel Macs for all of the libraries, so there an app would have to be
+built on an Intel Mac, using the second way.
+
+NOTE: The app gets an ad-hoc signature, which is free. It is needed to run on
+Apple Silicon, but it does not prevent the warning when a downloaded copy is
+opened. Test a new dmg by downloading it with a web browser and following the
+instructions for opening it for the first time.
 
 Building the latest development snapshot or from a forked repo
 ==============================================================

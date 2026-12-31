@@ -1,90 +1,245 @@
 #!/bin/bash
 
 # Script used on a Mac as part of the Enigma release process.
-# Run this on a machine that has Enigma installed by Hombrew to create a dmg suitable for distribution.
-# The script copies files installed in /usr/local/bin/enigma and /usr/local/share/enigma to make an app bundle
+# Creates Enigma.dmg in the current directory, replacing any existing one. The dmg contains
+# a self-contained Enigma.app that runs on Macs that do not have Homebrew.
+#
+# See doc/README.macosx for instructions. Run with --help for the options.
+#
+# The app gets an ad-hoc signature. That costs nothing and is the minimum that Apple Silicon
+# Macs require, but the app is not notarized by Apple, so users have to approve it once
+# in System Settings before macOS will open it. doc/README.macosx has text for them.
+#
+# This is written for the bash 3.2 that comes with macOS.
 
-# Fixes up the library dependencies in the application bundle
-# and creates a Enigma.dmg file in the current directory suitable for distribution to systems without Homebrew
-# Generates a few warnings if the application bundle has already been fixed up, but doesn't break it
-# If there is an existing Enigma.dmg file in the current directory it will be deleted and a new one created
-# Result is a file Enigma.dmg in the directory that is current when this is run.
+set -euo pipefail
 
-# This should be installed by a Homebrew formula to ensure that tools it depends on are installed
-# enigma osxutils imagemagick fileicon create-dmg dylibbundler
+usage() {
+    cat <<USAGE
+Usage: enigmabuilddmg [--bottles TAG] [--plain]
 
-# check for required utilities that can be installed using brew
-echo "Checking for packages that are required to run this script. If any are missing run"
-echo "brew install enigma osxutils imagemagick fileicon create-dmg dylibbundler"
-hash mkalias 2>/dev/null  || { echo >&2 "This script requires mkalias from osxutils but it's not installed. Install osxutils from homebrew. Aborting."; exit 1; }
-hash convert 2>/dev/null  || { echo >&2 "This script requires ImageMagick convert but it's not installed. Install imagemagick from homebrew. Aborting."; exit 1; }
-for foo in fileicon create-dmg dylibbundler ; do
-    hash $foo 2>/dev/null || { echo >&2 "This script requires $foo but it's not installed. Install it from homebrew. Aborting."; exit 1; }
+Creates Enigma.dmg in the current directory.
+
+  --bottles TAG  Build from the binaries that Homebrew publishes for another version of
+                 macOS, for example arm64_sequoia, instead of from the enigma that is
+                 installed on this Mac. The dmg will then run on that version or later.
+  --plain        Do not use Finder to arrange the icons in the dmg window. Use this where
+                 Finder cannot be controlled, such as in a remote login.
+  --help         Show this help.
+USAGE
+}
+
+die() { echo "Error: $*" >&2; exit 1; }
+
+# Run a command, showing its output only if it fails
+quietly() {
+    local out
+    out=$("$@" 2>&1) || { echo "$out" >&2; die "failed: $*"; }
+}
+
+BOTTLE_TAG=""
+PLAIN=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --bottles) [ $# -ge 2 ] || die "--bottles needs a tag, for example arm64_sequoia"
+                   BOTTLE_TAG="$2"; shift ;;
+        --plain)   PLAIN=yes ;;
+        --help|-h) usage; exit 0 ;;
+        *)         usage >&2; die "unknown option '$1'" ;;
+    esac
+    shift
 done
 
-DEST=/tmp/Enigma_temp_dist_build
+for tool in brew create-dmg fileicon magick mkalias; do
+    hash "$tool" 2>/dev/null || die "$tool is not installed. Run
+    brew install create-dmg fileicon imagemagick osxutils"
+done
+
+# The files that go with this script are next to it in the source tree,
+# and in ../etc when it was installed by Homebrew.
+SCRIPT_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+SUPPORT_DIR="$SCRIPT_DIR"
+[ -f "$SUPPORT_DIR/enigma.icns" ] || SUPPORT_DIR="$(dirname "$SCRIPT_DIR")/etc"
+INFO_PLIST="$SUPPORT_DIR/Info.plist.in"
+[ -f "$INFO_PLIST" ] || INFO_PLIST="$SUPPORT_DIR/Info.plist"
+BACKGROUND_IMAGE="$SUPPORT_DIR/menu_bg.jpg"
+for file in "$INFO_PLIST" "$SUPPORT_DIR/enigma.icns" "$BACKGROUND_IMAGE"; do
+    [ -f "$file" ] || die "missing file '$file'"
+done
+
+# Everything is built in a new temporary directory, which is left there afterwards
 DMG_FILE_NAME="Enigma.dmg"
-ENIGMA_APP_DIR=`brew --prefix enigma`
-ENIGMABUILDDMG_DIR="$ENIGMA_APP_DIR/etc"
-ENIGMA_APP_PATH="$DEST/Enigma/Enigma.app"
-#BACKGROUND_IMAGE="$ENIGMA_APP_PATH/Contents/Resources/doc/images/menu_bg.jpg"
-BACKGROUND_IMAGE="$ENIGMABUILDDMG_DIR/menu_bg.jpg"
-MESSAGE_IN_FILE_NAME1=".dummy1"
-MESSAGE_IN_FILE_NAME2=".dummy2"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/enigmabuilddmg.XXXXXX")"
+WORK="$(realpath "$WORK")"
+KEGS="$WORK/kegs"           # unpacked bottles, laid out like Homebrew's Cellar
+STAGE="$WORK/stage"         # what goes in the dmg
+APP="$STAGE/Enigma/Enigma.app"
+FRAMEWORKS="$APP/Contents/Frameworks"
+INNER_PATH="@executable_path/../Frameworks"
+echo "Working in $WORK"
 
-if [ -z "$ENIGMA_APP_DIR" ]; then
-    echo "Error: No enigma installed in homebrew"
-    exit 1
-fi
 
-if [ ! -d "$ENIGMA_APP_DIR" ]; then
-    echo "Error: No installed directory '$ENIGMA_APP_DIR'"
-    exit 1
-fi
+### Find the enigma to package
 
-if [ ! -d "$ENIGMABUILDDMG_DIR" ]; then
-    echo "Error: No installed directory '$ENIGMABUILDDMG_DIR'"
-    exit 1
-fi
+# Download the bottle of a formula, and those of everything it depends on, into $KEGS
+fetch_bottles() {
+    local name="$1" json="$WORK/$1.json" archive="$WORK/$1.tar.gz" url sha dep
+    [ ! -e "$json" ] || return 0
+    curl -fsSL -o "$json" "https://formulae.brew.sh/api/formula/$name.json" ||
+        die "cannot get information about $name from Homebrew"
+    url=$(jq -r --arg tag "$BOTTLE_TAG" '.bottle.stable.files | (.[$tag] // .all).url // empty' "$json")
+    sha=$(jq -r --arg tag "$BOTTLE_TAG" '.bottle.stable.files | (.[$tag] // .all).sha256 // empty' "$json")
+    [ -n "$url" ] || die "Homebrew has no $BOTTLE_TAG bottle of $name, only: $(
+        jq -r '.bottle.stable.files | keys | join(" ")' "$json")"
+    echo "  $name"
+    # This is the anonymous token that Homebrew itself uses for public downloads
+    curl -fsSL -H "Authorization: Bearer QQ==" -o "$archive" "$url" || die "cannot download $url"
+    echo "$sha  $archive" | shasum -a 256 -c - >/dev/null || die "wrong checksum for $name"
+    tar xzf "$archive" -C "$KEGS"
+    for dep in $(jq -r '.dependencies[]' "$json"); do
+        fetch_bottles "$dep"
+    done
+}
 
-### create an app bundle in $DEST/Enigma/Enigma.app
-# it will need files from the installation of this script Info.plist enigma.icns
-# the rest come from the installed files in /usr/local
-rm -rf "$DEST"
-mkdir -p "$ENIGMA_APP_PATH/Contents/MacOS"
-cp "$ENIGMA_APP_DIR/bin/enigma" "$ENIGMA_APP_PATH/Contents/MacOS/"
-mkdir -p "$ENIGMA_APP_PATH/Contents/Resources"
-cp -a "$ENIGMA_APP_DIR/share/enigma" "$ENIGMA_APP_PATH/Contents/Resources/data"
-cp -a "$ENIGMA_APP_DIR/share/doc/enigma" "$ENIGMA_APP_PATH/Contents/Resources/doc"
-mkalias -r "$ENIGMA_APP_PATH/Contents/Resources/doc/index.html" "$DEST/Enigma/EnigmaDocs.html"
-echo "APPL????" > "$ENIGMA_APP_PATH/Contents/PkgInfo"
-cp "$ENIGMABUILDDMG_DIR/Info.plist" "$ENIGMA_APP_PATH/Contents/"
-cp "$ENIGMABUILDDMG_DIR/enigma.icns" "$ENIGMA_APP_PATH/Contents/Resources/"
-
-if [ ! -d "$ENIGMA_APP_PATH" ]; then
-    echo "Error: No application path '$ENIGMA_APP_PATH'"
-    exit 1
-fi
-
-if [ ! -f "$BACKGROUND_IMAGE" ]; then
-    echo "Error: No background image file '$BACKGROUND_IMAGE'"
-    exit 1
+if [ -n "$BOTTLE_TAG" ]; then
+    hash jq 2>/dev/null || die "jq is not installed. Run brew install jq"
+    mkdir "$KEGS"
+    echo "Downloading $BOTTLE_TAG bottles"
+    fetch_bottles enigma
+    ENIGMA_DIR=$(echo "$KEGS"/enigma/*)
+else
+    ENIGMA_DIR="$(brew --prefix enigma)"
+    [ -x "$ENIGMA_DIR/bin/enigma" ] ||
+        die "enigma is not installed. Run brew install enigma, or use --bottles"
 fi
 
 
-# if dylibbundler doesn't work right, take a look at github.com/chearon/macpack
-# setting DYLD_LIBRARY_PATH and the -i option allows this to be run more than once on the same file, with only a few warnings as a result
-DYLD_LIBRARY_PATH="$ENIGMA_APP_PATH/Contents/lib" dylibbundler -cd -x $ENIGMA_APP_PATH/Contents/MacOS/enigma -b -i $ENIGMA_APP_PATH/Contents/lib/ -d $ENIGMA_APP_PATH/Contents/lib/ -p @executable_path/../lib/
+### Create the app bundle
 
-# Create some files on the fly that will be used to put a message on the dmg folder
-rm -f "$DMG_FILE_NAME"
-touch "$DEST/$MESSAGE_IN_FILE_NAME1"
-touch "$DEST/$MESSAGE_IN_FILE_NAME2"
-convert -size 16x16 xc:transparent "$DEST/.transparent.ico"
-fileicon set "$DEST/$MESSAGE_IN_FILE_NAME1" "$DEST/.transparent.ico"
-fileicon set "$DEST/$MESSAGE_IN_FILE_NAME2" "$DEST/.transparent.ico"
+echo "Creating Enigma.app"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$FRAMEWORKS"
+EXECUTABLE="$APP/Contents/MacOS/enigma"
+cp "$ENIGMA_DIR/bin/enigma" "$EXECUTABLE"
+cp -a "$ENIGMA_DIR/share/enigma" "$APP/Contents/Resources/data"
+cp -a "$ENIGMA_DIR/share/doc/enigma" "$APP/Contents/Resources/doc"
+cp "$SUPPORT_DIR/enigma.icns" "$APP/Contents/Resources/"
+printf 'APPL????' > "$APP/Contents/PkgInfo"
 
-# spaces at start of message file names are there to get Finder list view sorted by name to display them in proper order. The coordinates in the command place them for icon view
-create-dmg --no-internet-enable --volname Enigma --background "$BACKGROUND_IMAGE" --window-pos 50 60 --window-size 400 320 --icon-size 50 --icon "Enigma" 20 50 --app-drop-link 200 50 --add-file "  Enigma folder contains app and manual" "$DEST/$MESSAGE_IN_FILE_NAME1" 10 130 --add-file " Drag it to Applications to install" "$DEST/$MESSAGE_IN_FILE_NAME2" 210 130 --text-size 14 "$DMG_FILE_NAME" "$DEST"
+# Print the location of library $1, as referred to by the file $2
+find_library() {
+    local ref="$1" base dir candidate
+    base="$(basename "$ref")"
+    dir="$(dirname "$(realpath "$2")")"
+    # Unpacked bottles contain placeholders for the places where Homebrew would install them.
+    # The search by name is for @rpath, and for formulae that are referred to by an alias,
+    # such as opt/sdl2 for sdl2-compat.
+    for candidate in \
+        "$ref" \
+        "$dir/${ref#@loader_path/}" \
+        "$dir/$base" \
+        "${ref/#@@HOMEBREW_CELLAR@@/$KEGS}" \
+        "$KEGS"/*/*/lib/"$base" \
+        "${BOTTLE_TAG:-$(brew --prefix)/lib/$base}"
+    do
+        if [ -f "$candidate" ]; then
+            echo "$candidate"
+            return 0
+        fi
+    done
+    die "cannot find $ref, needed by $2"
+}
 
-rm -rf "$DEST"
+# Copy library $1 into the app under the name $2, and then the libraries that it uses
+add_library() {
+    local source="$1" file="$FRAMEWORKS/$2"
+    [ ! -e "$file" ] || return 0
+    cp -L "$source" "$file"
+    chmod u+w "$file"
+    quietly install_name_tool -id "$INNER_PATH/$2" "$file"
+    add_libraries_of "$file" "$source"
+}
+
+# Make the file $1 in the app use libraries in the app. $2 is where it was copied from.
+add_libraries_of() {
+    local file="$1" source="$2" ref library base
+    for ref in $(otool -L "$file" | awk 'NR > 1 { print $1 }'); do
+        case "$ref" in
+            /usr/lib/*|/System/*|"$INNER_PATH"/*) continue ;;
+        esac
+        base="$(basename "$ref")"
+        library="$(find_library "$ref" "$source")"
+        add_library "$library" "$base"
+        quietly install_name_tool -change "$ref" "$INNER_PATH/$base" "$file"
+    done
+}
+
+chmod u+w "$EXECUTABLE"
+add_libraries_of "$EXECUTABLE" "$ENIGMA_DIR/bin/enigma"
+
+# Homebrew's SDL2 is sdl2-compat, which loads SDL3 when it starts instead of linking to it, so
+# otool does not show it. Without SDL3 the app stops with an error message when it is opened.
+if grep -q libSDL3.dylib "$FRAMEWORKS"/libSDL2-2*.dylib; then
+    if [ -n "$BOTTLE_TAG" ]; then
+        SDL3_LIBRARY=$(echo "$KEGS"/sdl3/*/lib/libSDL3.dylib)
+    else
+        SDL3_LIBRARY="$(brew --prefix sdl3)/lib/libSDL3.dylib"
+    fi
+    [ -f "$SDL3_LIBRARY" ] || die "cannot find libSDL3.dylib"
+    add_library "$SDL3_LIBRARY" libSDL3.dylib
+fi
+
+# The app needs the newest macOS that any of its parts was built for
+MIN_MACOS=$(for file in "$EXECUTABLE" "$FRAMEWORKS"/*; do
+        vtool -show-build "$file" | awk '$2 ~ /^LC_VERSION_MIN/ { old = 1 }
+                                         $1 == "minos" || (old && $1 == "version") { print $2 }'
+    done | sort -V | tail -1)
+[ -n "$MIN_MACOS" ] || die "cannot find out which version of macOS the app needs"
+
+# Changing the libraries broke their signatures. Sign from the inside out.
+xattr -cr "$APP"
+for file in "$FRAMEWORKS"/* "$EXECUTABLE"; do
+    quietly codesign --force --sign - "$file"
+done
+
+# This also checks that the program can start using only the libraries in the app
+VERSION_LINE=$("$EXECUTABLE" --version) || die "the program in the app does not start"
+VERSION=$(echo "$VERSION_LINE" | sed -n 's/^Enigma v\([0-9][0-9.]*\).*/\1/p')
+[ -n "$VERSION" ] || die "cannot find a version number in '$VERSION_LINE'"
+
+PLIST="$APP/Contents/Info.plist"
+cp "$INFO_PLIST" "$PLIST"
+plutil -replace CFBundleVersion -string "$VERSION" "$PLIST"
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$PLIST"
+plutil -replace LSMinimumSystemVersion -string "$MIN_MACOS" "$PLIST"
+
+quietly codesign --force --sign - "$APP"
+quietly codesign --verify --deep --strict "$APP"
+
+
+### Create the dmg
+
+quietly mkalias -r "$APP/Contents/Resources/doc/index.html" "$STAGE/Enigma/EnigmaDocs.html"
+
+# Two empty files with invisible icons are used to put a message on the dmg folder
+MESSAGE1="$WORK/message1"
+MESSAGE2="$WORK/message2"
+touch "$MESSAGE1" "$MESSAGE2"
+magick -size 16x16 xc:transparent "$WORK/transparent.ico"
+quietly fileicon set "$MESSAGE1" "$WORK/transparent.ico"
+quietly fileicon set "$MESSAGE2" "$WORK/transparent.ico"
+
+# spaces at start of message file names are there to get Finder list view sorted by name to display
+# them in proper order. The coordinates in the command place them for icon view
+create-dmg ${PLAIN:+--skip-jenkins} --no-internet-enable --volname Enigma \
+    --background "$BACKGROUND_IMAGE" --window-pos 50 60 --window-size 400 320 \
+    --icon-size 50 --text-size 14 \
+    --icon "Enigma" 20 50 \
+    --app-drop-link 200 50 \
+    --add-file "  Enigma folder contains app and manual" "$MESSAGE1" 10 130 \
+    --add-file " Drag it to Applications to install" "$MESSAGE2" 210 130 \
+    "$WORK/$DMG_FILE_NAME" "$STAGE"
+mv -f "$WORK/$DMG_FILE_NAME" "$DMG_FILE_NAME"
+
+echo
+echo "Created $DMG_FILE_NAME: Enigma $VERSION for $(lipo -archs "$EXECUTABLE"), macOS $MIN_MACOS or later"
+echo "The temporary files in $WORK are no longer needed"

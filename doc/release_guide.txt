@@ -115,25 +115,35 @@ to enigma.rb. When it is accepted, the new release of Enigma is officially avail
 
 Second, prepare the non-Homebrew distribution:
 
-On a Mac running the oldest version of macOS currently supported by Apple, install this version of Enigma.
+If this is a stable release, wait until homebrew-core has accepted the PR for the new
+version and has had time to build the bottled binaries on their CI servers. Then, on any
+Apple Silicon Mac with a current version of macOS, run
 
-If this step is done after homebrew-core has accepted the PR for the new version and has had time to
-build the bottled binary on their CI servers, then we can build our distribution using the result of
-running on a Mac running the oldest suitable version of macOS, which can even be a VirtualBox VM,
+  etc/enigmabuilddmg --bottles arm64_sequoia
 
-  brew install -v enigma
-
-This will ensure that all bundled libraries have been properly built on CPU and OS version for widest
-compatibilty, as that is how HomeBrew has set up their servers for creating bottles.
+This uses the bottles that Homebrew built for macOS 15, for the widest compatibility.
+Use the oldest version of macOS for which Homebrew still has all of the bottles.
 
 If it is not in Homebrew core, for example if an alpha or beta release, build it from our
-enigma-game/enigma/enigma testing tap as shown above.
+enigma-game/enigma/enigma testing tap as shown above, on a Mac running the oldest version
+of macOS that you want to support, and run the script without the --bottles option.
 
-Run the makedmgforenigma.sh script which is in the etc directory of our source tree.
 This will create the file Enigma.dmg which can be uploaded for distribution, containing a portable
 version of Enigma.app that does not require the Homebrew environment to run.
 
-Add Enigma.dmg to the files in the release on GitHub.
+Rename Enigma.dmg to include the version and the processor, for example Enigma-VERSION-arm64.dmg.
+Download a copy with a web browser on a Mac, and check that it can be opened by following
+"Opening the downloaded app for the first time" in README.macosx, and that the game works.
+
+Add the dmg to the files in the release on GitHub. In the release notes, say which Macs it is for,
+recommend "brew install enigma" as the easiest way to install, and include the instructions for
+opening the downloaded app for the first time. The app is not notarized by Apple, so without
+those instructions users will not be able to open it. For the same reason it cannot be a cask in
+homebrew-cask.
+
+The enigma-dev-tools formula in the homebrew-enigma repo installs enigmabuilddmg from the source
+tarball. When the url in it is changed to a release later than 1.30, remove the patch at the end
+of the formula and the dependency on dylibbundler, which are no longer needed.
 
 See README.macosx for more detailed information on the macOS build process.
 
