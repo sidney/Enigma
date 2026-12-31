@@ -541,6 +541,7 @@ void Application::initSysDatapaths(const std::string &prefFilename)
     // "../../..", i.e., the directory the bundle is placed in. This breaks
     // the self-containedness.
 
+    ecl::split_path(progCallPath, &progDir, &progName);
     systemAppDataPath = progDir + "/../Resources/data";
     if (!ecl::FolderExists(systemAppDataPath))
         systemAppDataPath = systemPath;
