@@ -133,3 +133,43 @@ bool enigma::extractFromZipString(std::string zipString, std::string fileName, s
         free(ptrUncompressed);
     return true;
 }
+
+bool enigma::recoverFromZipString(const std::string &zipString, const std::string &fileName,
+                                  std::string &inflatedString) {
+    // The compressed data starts right after the name in the local header.
+    size_t start = zipString.find(fileName);
+    if (start == std::string::npos)
+        return false;
+    start += fileName.length();
+
+    z_stream inflateStream = {};
+    inflateStream.avail_in = zipString.size() - start;
+    inflateStream.next_in = (Bytef*)(zipString.data() + start);
+    if (inflateInit2(&inflateStream, -15) != Z_OK)
+        return false;
+
+    // The compressed data contains a mark at its end, so we do not need to know the sizes.
+    std::string content;
+    char buffer[16384];
+    int err = Z_OK;
+    while (err == Z_OK) {
+        inflateStream.avail_out = sizeof(buffer);
+        inflateStream.next_out = (Bytef*)buffer;
+        err = inflate(&inflateStream, Z_NO_FLUSH);
+        content.append(buffer, sizeof(buffer) - inflateStream.avail_out);
+    }
+    size_t compressedSize = inflateStream.total_in;
+    inflateEnd(&inflateStream);
+    if (err != Z_STREAM_END)
+        return false;
+
+    // The data descriptor follows: signature, checksum, compressed and uncompressed size.
+    uint32_t crc = crc32(crc32(0L, Z_NULL, 0), (const Bytef*)content.data(), content.size());
+    std::string descriptor = std::string("\x50\x4B\x07\x08", 4) + ecl::uint32_to_string(crc)
+        + ecl::uint32_to_string(compressedSize) + ecl::uint32_to_string(content.size());
+    if (zipString.compare(start + compressedSize, descriptor.size(), descriptor) != 0)
+        return false;
+
+    inflatedString = content;
+    return true;
+}

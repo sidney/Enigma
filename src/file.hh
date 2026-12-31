@@ -178,5 +178,13 @@ namespace enigma
     
     bool extractFromZipString(std::string zipString, std::string fileName, std::string &inflatedContent);
 
+    /*! Get a file out of a zip archive that extractFromZipString() cannot read because its
+     *  headers are damaged. This ignores the headers, and only works for the first file in an
+     *  archive with trailing data descriptors, as Enigma writes them for scores.
+     *  Returns true only if the content agrees with the checksum and sizes that were stored
+     *  with it. Does not throw an exception for a damaged archive. */
+    bool recoverFromZipString(const std::string &zipString, const std::string &fileName,
+            std::string &inflatedContent);
+
 } // namespace enigma
 #endif

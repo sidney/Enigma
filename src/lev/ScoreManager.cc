@@ -76,6 +76,25 @@ namespace {
         }
         return DOMNodeFilter::FILTER_ACCEPT;
     }
+
+    // Find an unused name for a backup of a faulty score file
+    std::string faultyScoreBackupPath() {
+        std::string scoreBasePath = app.userPath + "/enigma.score";
+        std::string backupPath = scoreBasePath + "~s1";
+        int i = 1;
+        while (ecl::FileExists(backupPath)) {
+            backupPath = scoreBasePath + ecl::strf("~s%d", ++i);
+        }
+        return backupPath;
+    }
+
+    // Rename a faulty score file as backup and give Enigma a chance to recreate a new good
+    // score file. Returns an explanation for the user.
+    std::string moveFaultyScoreFile() {
+        std::string backupPath = faultyScoreBackupPath();
+        std::rename((app.userPath + "/enigma.score").c_str(), backupPath.c_str());
+        return "Your current faulty score file is backed up to:\n" + backupPath + "\n";
+    }
 } // namespace
 
     ScoreManager *ScoreManager::theSingleton = 0;
@@ -105,6 +124,7 @@ namespace {
         std::string scorePath;
         std::string errMessage;
         bool isTemplate = false;
+        bool isRecovered = false;
         bool hasValidStateUserId = false;
         std::string stateUserId = app.state->getString("UserId"); 
         
@@ -150,9 +170,23 @@ namespace {
                 while (ifs.get(c))
                     zipFile += (char)(c ^ 0xE5);
                 std::string score;
-                if (!extractFromZipString(zipFile, "score.xml", score)) {
-                    errMessage = "Score file incomplete or corrupted.\n";
-                    throw XFrontend("");
+                bool isExtracted = false;
+                try {
+                    isExtracted = extractFromZipString(zipFile, "score.xml", score);
+                } catch (const XFrontend &e) {
+                    Log << e.what() << "\n";
+                }
+                if (!isExtracted) {
+                    // Enigma 1.30 wrote faulty zip headers when built with some compilers,
+                    // but the scores in these files are good. See GitHub issue #87.
+                    isRecovered = recoverFromZipString(zipFile, "score.xml", score);
+                    if (!isRecovered) {
+                        errMessage = "Score file incomplete or corrupted.\n";
+                        errMessage += moveFaultyScoreFile();
+                        errMessage += "Restore enigma.score from your backup or just restart\n";
+                        errMessage += "Enigma to retry with an empty score file\n";
+                        throw XFrontend("");
+                    }
                 }
                 std::unique_ptr<DOMLSInput> domInputScoreSource(new Wrapper4InputSource(
                     new MemBufInputSource(reinterpret_cast<const XMLByte *>(score.c_str()),
@@ -229,19 +263,8 @@ namespace {
                     }
                 } else {
                     doc->release();
-                    // rename faulty score file as backup and give Enigma a chance
-                    // to recreate a new good score file
-                    std::string scoreBasePath = app.userPath + "/enigma.score";
-                    std::string backupPath = scoreBasePath + "~s1";
-                    int i = 1;
-                    while (ecl::FileExists(backupPath)) {
-                        backupPath = scoreBasePath + ecl::strf("~s%d", ++i);
-                    }       
-                    std::rename(scoreBasePath.c_str(), backupPath.c_str());
-                    
                     errMessage = "Mismatch of state.xml and enigma.score.\n";
-                    errMessage += "Your current faulty score file is backed up to:\n";
-                    errMessage += backupPath + "\n";
+                    errMessage += moveFaultyScoreFile();
                     errMessage += "Restore both from your backup or just restart\n";
                     errMessage += "Enigma to retry with an empty score file\n";
                     throw XFrontend("");
@@ -274,14 +297,25 @@ namespace {
             }
             app.domParserErrorHandler->reportToNull();  // do not report to errStream any more
         }
+        catch (const XFrontend &e) {
+            if (errMessage.empty())
+                errMessage = e.what();
+        }
         catch (...) {
             if (errMessage.empty())
                 errMessage = "Unexpected XML Exception on load of score\n";
-            throw;
         }
         if (!errMessage.empty()) {
             throw XFrontend("Cannot load application score file: " + scorePath +
                     "\nError: " + errMessage);
+        }
+        if (isRecovered) {
+            // keep the faulty file, and replace it with a good one on the next save
+            std::string backupPath = faultyScoreBackupPath();
+            Copyfile(scorePath, backupPath);
+            isModified = true;
+            Log << "Recovered scores from faulty score file, which is backed up to "
+                << backupPath << "\n";
         }
     }
 
