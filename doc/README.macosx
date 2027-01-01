@@ -74,7 +74,11 @@ Only do this with a copy that you downloaded from the official Enigma release
 page. Enigma installed with Homebrew using "brew install enigma" does not need
 any of this.
 
-The DMG file of Enigma 1.30 is for Macs with an Intel processor.
+The DMG file of Enigma 1.30 was built for Macs with an Intel processor. It also runs
+on Apple Silicon, using Apple's Rosetta. If Rosetta is not installed yet, macOS offers
+to install it when you open Enigma. Recent versions of macOS may warn that support for
+Intel apps is ending. Apple has announced that macOS 27 is the last version that runs
+most of them. Enigma installed with Homebrew does not need Rosetta.
 
 Building an application bundle and dmg for distribution
 =======================================================
@@ -182,19 +186,15 @@ To build enigma into, for example /usr/local, from the git repo
 
   git clone https://github.com/Enigma-Game/Enigma.git
   cd Enigma
-  export ACLOCAL_PATH="$(brew --prefix)/share/gettext/m4"
   export CPPFLAGS="-I$(brew --prefix)/include"
   export LDFLAGS="-L$(brew --prefix)/lib"
-  export ac_cv_prog_cc_c23=no
   ./autogen.sh
   ./configure --disable-dependency-tracking --with-system-enet --prefix=/usr/local
   make
   make install
 
-ACLOCAL_PATH is where Homebrew keeps the gettext macros that autogen.sh needs. CPPFLAGS and
-LDFLAGS are needed on Apple Silicon, where the compiler does not search Homebrew's
-directories by default. The last setting is for autoconf 2.73 or later, which otherwise adds
-the option -std=gnu23. The Lua files are compiled as C++, and clang does not accept it there.
+CPPFLAGS and LDFLAGS are needed on Apple Silicon, where the compiler does not search
+Homebrew's directories by default.
 
 Notes:
 
