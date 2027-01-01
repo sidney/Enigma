@@ -829,7 +829,7 @@ void Application::init_i18n()
 #ifdef __MINGW32__
             std::string progDir;          // directory path part of args[0]
             std::string progName;         // filename part of args[0]
-            bool progDirExists = split_path(progCallPath, &progDir, &progName);
+            bool progDirExists = ecl::split_path(progCallPath, &progDir, &progName);
             if (progDirExists) {
                 l10nPath = progDir + ecl::PathSeparator + "data" + ecl::PathSeparator + "locale";
             }
