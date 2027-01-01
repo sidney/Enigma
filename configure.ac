@@ -49,6 +49,9 @@ dnl Require C++14 support
 AX_CXX_COMPILE_STDCXX_14(noext, mandatory)
 
 CXXTMPFLAGS="$CXXFLAGS"
+dnl The Lua files are compiled as C++ with $(CC), which does not work with the
+dnl option -std=gnu23 that autoconf 2.73 and later would add.
+ac_cv_prog_cc_c23=no
 AC_PROG_CC
 AM_PROG_CC_C_O
 AC_PROG_CXX
